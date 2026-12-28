@@ -22,6 +22,10 @@ void main(){
   o = vec4(col*al, al);
 }`;
 
+// a canvas, in the page or in the background helper
+export const sheet = (w, h) => { if (typeof document === 'undefined') return new OffscreenCanvas(w, h); const k = document.createElement('canvas'); k.width = w; k.height = h; return k; };
+const fit = (k, w, h) => { if (k.width !== w || k.height !== h) { k.width = w; k.height = h; } return k; };
+
 export class Cutter {
   constructor(gl) {
     const g = this.gl = gl, mk = (t, s) => { const x = g.createShader(t); g.shaderSource(x, s); g.compileShader(x); if (!g.getShaderParameter(x, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(x)); return x; };
@@ -33,7 +37,7 @@ export class Cutter {
       const l = g.getAttribLocation(P, 'p'); g.enableVertexAttribArray(l); g.vertexAttribPointer(l, 2, g.FLOAT, false, 0, 0);
       this.pic = this.tex(g.LINEAR); this.own = this.tex(g.LINEAR);
     });
-    this.out = document.createElement('canvas'); this.c = this.out.getContext('2d'); this.green = false; this.tiny = document.createElement('canvas'); this.tiny.width = 48; this.tiny.height = 27; this.tc = this.tiny.getContext('2d', { willReadFrequently: true });
+    this.green = false;
   }
   tex(f) { const g = this.gl, t = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, f); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, f); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE); return t; }
 
@@ -61,13 +65,24 @@ export class Cutter {
       const u = this.u; g.uniform1i(u.img, 0); g.uniform1i(u.mask, 1); g.uniform2f(u.px, 1 / W, 1 / H); g.uniform1f(u.flip, this.flip ?? flip); g.uniform1f(u.rim, Math.max(3, body * H * .058)); g.uniform1f(u.green, this.green ? 1 : 0); g.uniform1f(u.warm, 1);
       g.clearColor(0, 0, 0, 0); g.clear(g.COLOR_BUFFER_BIT); g.drawArrays(g.TRIANGLES, 0, 3);
     });
-    const o = this.out; if (o.width !== W || o.height !== H) { o.width = W; o.height = H; } this.c.globalCompositeOperation = 'copy'; this.c.drawImage(cv, 0, 0); this.c.globalCompositeOperation = 'source-over';
+    if (cv.transferToImageBitmap) return cv.transferToImageBitmap(); const o = fit(this.out = this.out || sheet(W, H), W, H), c = o.getContext('2d'); c.globalCompositeOperation = 'copy'; c.drawImage(cv, 0, 0); return o;
   }
+}
 
-  // Is there a green cloth behind the player? Looks at a tiny copy of the picture now and then.
-  look(frame, lm) {
-    this.tc.drawImage(frame, 0, 0, 48, 27); const d = this.tc.getImageData(0, 0, 48, 27).data; let n = 0, g = 0, sum = 0; const x0 = Math.min(...lm.map(p => p.x)) - .06, x1 = Math.max(...lm.map(p => p.x)) + .06;
-    for (let y = 0; y < 24; y++) for (let x = 0; x < 48; x++) { const i = (y * 48 + x) * 4, u = (x + .5) / 48; sum += d[i] * .3 + d[i + 1] * .6 + d[i + 2] * .1; if (u > x0 && u < x1) continue; n++; if (d[i + 1] > 60 && d[i + 1] > Math.max(d[i], d[i + 2]) * 1.35) g++; }
-    this.green = n > 60 && g / n > .55; return sum / (48 * 24);
+// The same without a graphics chip: made from plain pictures, in a few milliseconds. The edge is a little softer
+export class SoftCutter {
+  constructor() {
+    const tab = this.tab = new Uint32Array(256); for (let i = 0; i < 256; i++) { const t = Math.max(0, Math.min(1, (i / 255 - .36) / .28)); tab[i] = (Math.round(t * t * (3 - 2 * t) * 255) << 24 | 0xe8f1f6) >>> 0; }
+    const mk = o => { const k = sheet(16, 9); return [k, k.getContext('2d', o)]; }; this.shape = mk({ willReadFrequently: true }); this.half = mk({ willReadFrequently: true }); this.line = mk({ willReadFrequently: true }); this.body = mk({ willReadFrequently: true }); this.out = mk({ willReadFrequently: true });
+  }
+  cut(frame, mask, body) {
+    const W = frame.width, H = frame.height, w = mask.width, h = mask.height, a = mask.getAsUint8Array(), [S, s] = this.shape, [Q, q] = this.half, [L, l] = this.line, [B, b] = this.body, [O, o] = this.out, hw = W >> 1, hh = H >> 1, r = Math.max(2, body * hh * .058);
+    if (!this.id || this.id.width !== w || this.id.height !== h) { this.id = s.createImageData(w, h); this.px = new Uint32Array(this.id.data.buffer); } const px = this.px, tab = this.tab; for (let i = 0; i < px.length; i++) px[i] = tab[a[i]];
+    fit(S, w, h); s.putImageData(this.id, 0, 0); fit(Q, hw, hh); q.globalCompositeOperation = 'copy'; q.drawImage(S, 0, 0, hw, hh);
+    // the border: the shape pushed out to all sides, first dark, then paper white
+    fit(L, hw, hh); l.globalCompositeOperation = 'source-over'; l.clearRect(0, 0, hw, hh); const ring = (d, n) => { for (let i = 0; i < n; i++) l.drawImage(Q, Math.round(Math.cos(i / n * 6.283) * d), Math.round(Math.sin(i / n * 6.283) * d)); };
+    ring(r * 1.32, 10); l.globalCompositeOperation = 'source-in'; l.fillStyle = '#14110f'; l.fillRect(0, 0, hw, hh); l.globalCompositeOperation = 'source-over'; ring(r, 10); ring(r * .5, 4);
+    fit(B, W, H); b.globalCompositeOperation = 'copy'; b.drawImage(frame, 0, 0); b.globalCompositeOperation = 'destination-in'; b.drawImage(S, 0, 0, W, H);
+    fit(O, W, H); o.globalCompositeOperation = 'copy'; o.drawImage(L, 0, 0, W, H); o.globalCompositeOperation = 'source-over'; o.drawImage(B, 0, 0); return O.transferToImageBitmap ? O.transferToImageBitmap() : O;
   }
 }

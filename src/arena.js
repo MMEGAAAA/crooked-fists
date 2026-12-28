@@ -75,6 +75,11 @@ export class Arena {
     this.fans = []; for (const [row, n] of [[0, 25], [1, 21]]) for (let i = 0; i < n; i++) this.fans.push({ row, x: (i - (n - 1) / 2) * (row ? .205 : .18) + rand(-.03, .03), y: rand(-.02, .02), s: rand(.88, 1.12), p: rand(0, 9), f: rand(.7, 1.3), hat: Math.random() < .22 ? 1 + (Math.random() * 3 | 0) : 0, up: 0 });
   }
 
+  // the shade over everything, kept in exactly the size of the picture: much quicker to draw than a small one stretched
+  shade(c) {
+    const { width: w, height: h } = c.canvas; let k = this.big; if (!k || this.bigOf !== this.dark || k.width !== w || k.height !== h) { k = this.big = k || document.createElement('canvas'); k.width = w; k.height = h; k.getContext('2d').drawImage(this.dark, 0, 0, w, h); this.bigOf = this.dark; }
+    c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(k, 0, 0); c.restore();
+  }
   step(dt) { this.t += dt; this.hype += (.14 - this.hype) * Math.min(1, dt * .8); this.rope.t += dt; for (const f of this.fans) f.up += ((this.hype > .38 && Math.sin(f.p * 7 + this.t * f.f * 1.3) > .5 - this.hype * 1.3 ? 1 : 0) - f.up) * Math.min(1, dt * 8); }
 
   back(c, v) {
@@ -104,6 +109,6 @@ export class Arena {
   }
   front(c, v, light = true) {
     const yh = v.floor - .19 * v.u; for (const sd of [-1, 1]) this.sideRopes(c, v, sd, yh, .52, 1); if (!light) return;
-    c.fillStyle = '#fff6dc'; for (const m of this.motes) { const x = ((m.x + this.t * .006 * m.s - v.x * .05) % 1 + 1) % 1, y = ((m.y - this.t * .010 * m.s) % 1 + 1) % 1; c.globalAlpha = .16 + .14 * Math.sin(this.t * 1.3 + m.p); c.beginPath(); c.arc(x * v.W, y * v.H * .86, 1 + m.s * 1.6, 0, TAU); c.fill(); } c.globalAlpha = 1; c.drawImage(this.dark, 0, 0, v.W, v.H);
+    c.fillStyle = '#fff6dc'; for (const m of this.motes) { const x = ((m.x + this.t * .006 * m.s - v.x * .05) % 1 + 1) % 1, y = ((m.y - this.t * .010 * m.s) % 1 + 1) % 1; c.globalAlpha = .16 + .14 * Math.sin(this.t * 1.3 + m.p); c.beginPath(); c.arc(x * v.W, y * v.H * .86, 1 + m.s * 1.6, 0, TAU); c.fill(); } c.globalAlpha = 1; this.shade(c);
   }
 }

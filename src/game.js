@@ -18,7 +18,7 @@ const PUNCH = MOVE.straight.reach;
 const TIPS = ['Hit hard: it hurts him twice as much', 'Both fists up in front of your face stop every attack', 'Punch, punch, uppercut: a combo', 'One quick step to him, then punch: slide punch', 'Duck, then punch up: he flies higher', 'He hides behind his hands? Kick his legs', 'Hit him while he is in the air', 'Jump and kick: flying kick', 'Mix your moves: the same one gets weaker', 'Fist over your head, then down: hammer', 'Hands up just before he hits: perfect block', 'He is on the floor? Hit him there', 'Power full? Lift both hands'];
 const FULL = 7;                                // seconds of full power
 
-const cv = $('c'), c = cv.getContext('2d'), v = new View(), arena = new Arena(), fx = new FX(), calm = matchMedia('(prefers-reduced-motion:reduce)');
+const cv = $('c'), c = cv.getContext('2d', { alpha: false }), v = new View(), arena = new Arena(), fx = new FX(), calm = matchMedia('(prefers-reduced-motion:reduce)');
 const moves = new Moves(), sim = new Sim(), hero = new Hero(), me = new Me(), stick = new Stick(FOES[0].look);
 const keep = { get(k, d) { try { return localStorage.getItem('sf-' + k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('sf-' + k, v); } catch { /* private window */ } } };
 const G = window.__game = {
@@ -33,8 +33,27 @@ const real = () => G.look === 'me' && G.mode === 'cam' && !!cam?.cut, who = () =
 me.src = () => cam?.cut; me.box = hero.box = [-EDGE - .25, 9];
 
 // ---------- size
+// ---------- a slow computer gets a slightly coarser picture instead of a stuttering one
+const FINE = [1, .8, .64, .5], pace = G.pace = { step: 0, t: 0, n: 0, even: 0, skip: 1, was: 0, dull: 0, good: 0, up: false, stay: false, asked: false, off: false };
+function size() { const d = Math.min(2, devicePixelRatio || 1, Math.sqrt(3.6e6 / (W * H))) * FINE[pace.step]; cv.width = Math.round(W * d); cv.height = Math.round(H * d); c.setTransform(d, 0, 0, d, 0, 0); }
+function coarser(n) { pace.step = clamp(n, 0, FINE.length - 1); pace.skip = .4; size(); keep.set('fine', `${pace.step} ${Date.now()}`); }
+{ const [n, t] = String(keep.get('fine', '')).split(' '); if (Date.now() - t < 1.7e8) pace.step = clamp(+n || 0, 0, FINE.length - 1); }      // what suited this computer the last time
+function watchPace(ms) {
+  if (pace.off || ms > 700 || document.hidden || G.state === 'menu' || G.state === 'paused') { pace.t = pace.n = pace.even = 0; pace.skip = Math.max(pace.skip, .6); return; }
+  if (pace.skip > 0) { pace.skip -= ms / 1000; return; }
+  pace.t += ms; pace.n++; if (Math.abs(ms - 33.3) < 3) pace.even++; if (pace.t < 900 || pace.n < 8) return;
+  const mean = pace.t / pace.n, capped = pace.even > pace.n * .85; pace.t = pace.n = pace.even = 0;
+  if (mean < 20.5) {                                       // smooth: after a while try a finer picture again
+    pace.was = pace.dull = 0; pace.up = false; if (mean < 18 && pace.step && !pace.stay && ++pace.good > 6) { pace.good = 0; pace.up = true; coarser(pace.step - 1); } return;
+  }
+  pace.good = 0; if (pace.up) { pace.up = false; pace.stay = true; return coarser(pace.step + 1); }      // finer was too much
+  pace.dull = pace.was && mean > pace.was * .93 ? pace.dull + 1 : 0; pace.was = mean;
+  if (pace.dull > 1 && capped) { pace.off = true; return coarser(0); }                                   // a browser that saves battery draws 30 a second, whatever the size
+  if ((pace.dull > 1 || pace.step === FINE.length - 1) && !pace.asked) { pace.asked = true; pace.was = pace.dull = 0; pace.skip = 2.5; return cam?.strain(); }      // not the size: the body tracker is in the way
+  if (pace.step < FINE.length - 1) coarser(pace.step + 1);
+}
 function layout() {
-  W = innerWidth; H = innerHeight; const d = Math.min(2, devicePixelRatio || 1, Math.sqrt(3.6e6 / (W * H))); cv.width = Math.round(W * d); cv.height = Math.round(H * d); c.setTransform(d, 0, 0, d, 0, 0); v.fit(W, H); arena.paint(foe().theme, v); fx.calm = calm.matches;
+  W = innerWidth; H = innerHeight; size(); v.fit(W, H); arena.paint(foe().theme, v); fx.calm = calm.matches;
 }
 
 // ---------- the camera (or the keyboard) moves you
@@ -305,7 +324,7 @@ async function useCamera(look) {
     await cam.start(look === 'me'); moves.reset(); moves.even = 0; G.mode = 'cam'; G.state = 'setup'; G.okFor = G.noLegs = G.miss = 0; G.base = G.px = -.56; stick.reset(.62); hero.at = me.at = G.px; hero.reset(); me.reset(); me.pts = null; fx.clear(); sayNow = ''; dress(); show('setup');
   } catch (e) {
     console.warn('camera:', e.name, e.message, e.cause || '');
-    const m = { NotAllowedError: 'The camera is blocked. Allow it in the browser’s address bar, then try again.', NotFoundError: 'No camera found. Plug one in, or use the keyboard.', NotReadableError: 'Another app is using the camera. Close it, then try again.', ModelError: 'The body tracking did not load. Start the game with start.command, then try again.' };
+    const m = { NotAllowedError: 'The camera is blocked. Allow it in the browser’s address bar, then try again.', NotFoundError: 'No camera found. Plug one in, or use the keyboard.', NotReadableError: 'Another app is using the camera. Close it, then try again.', ModelError: e.cause?.message === 'graphics off' ? 'The graphics of this browser are switched off. Turn on “graphics acceleration” in its settings, or use the keyboard.' : /^(localhost|127\.)/.test(location.hostname) ? 'The body tracking did not load. Start the game with start.command, then try again.' : 'The body tracking did not load. Check the internet, reload the page and try again.' };
     $('msg').textContent = m[e.name] || 'The camera did not start. Try again, or use the keyboard.'; $('msg').hidden = false;
   }
   all.forEach(q => q.disabled = false); b.classList.remove('wait');
@@ -356,7 +375,8 @@ function watch(dt) {
 // ---------- each frame
 let was = performance.now();
 let odd = false;
-function frame(now) { odd = !odd; if (!G.fast && !(odd && G.state === 'menu')) tick(now); requestAnimationFrame(frame); }      // the menu is happy with half the pictures, and the fan stays quiet
+let shown = 0;
+function frame(now) { if (shown && !G.fast) watchPace(now - shown); shown = now; odd = !odd; if (!G.fast && !(odd && G.state === 'menu')) tick(now); requestAnimationFrame(frame); }      // the menu is happy with half the pictures, and the fan stays quiet
 G.tick = (ms, paint = false) => { tick(was + ms, paint); };      // for tests: run the game without waiting for the screen
 function tick(now, paint = true) {
   const r = Math.min(.05, Math.max(0, (now - was) / 1000)); was = now; G.real += r;
@@ -441,4 +461,4 @@ function camView() {
 
 const cards = new Menu($('pHero'), $('pMe'));
 G.outfit = clamp(+keep.get('outfit', 0) || 0, 0, OUTFITS.length - 1); G.style = clamp(+keep.get('style', 0) || 0, 0, STYLES.length - 1); G.level = clamp(Math.round(+keep.get('level', 1)), 0, LEVELS.length - 1) || 0; G.foe = clamp(Math.round(+keep.get('foe', 0)) || 0, 0, FOES.length - 1); hero.wear(OUTFITS[G.outfit]); layout(); menu(); dress(); requestAnimationFrame(frame);
-Object.assign(G, { hero, meP: me, stick, moves, sim, fx, arena, viewport: v, begin, practice, setLevel, setFoe, slide, retune: () => { tune = null; } }); Object.defineProperty(G, 'cam', { get: () => cam });      // for the tests
+Object.assign(G, { size, hero, meP: me, stick, moves, sim, fx, arena, viewport: v, begin, practice, setLevel, setFoe, slide, retune: () => { tune = null; } }); Object.defineProperty(G, 'cam', { get: () => cam });      // for the tests
