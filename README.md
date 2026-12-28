@@ -4,7 +4,7 @@ Fight a hand-drawn stickman with your own punches and kicks, through the webcam.
 
 **Play:** https://mmegaaaa.github.io/crooked-fists/
 
-Use Chrome on a computer with a webcam, and allow the camera when asked. The first start loads about 20 MB.
+Use Chrome on a computer with a webcam, and allow the camera when asked. The first start loads up to 20 MB.
 
 **On your own computer:** download the files, run `python3 -m http.server 8137` in their folder and open http://localhost:8137/.
 
@@ -25,6 +25,8 @@ You can switch between them on the "Get ready" card and when the game is paused.
 | Impossible | Almost no warning, hits very hard, gets up at once |
 
 **Room:** stand where the camera sees your whole body, about 2 to 3 metres back, with a bit of space to step left and right. Kicks are read best when your feet are in the picture. They still work when only your knees are, and with less than that the game goes on with punches only. Light helps: in a dark room the camera gets slow and blurry, and fast punches get lost. The same happens when another program keeps the computer busy, for example a video export: the small camera picture then says "Computer too busy". If the picture follows you or zooms in on your face, switch off Center Stage (the green camera sign in the Mac's menu bar).
+
+**Slow computers:** the game notices and makes itself lighter. It reads the camera with a quicker model, in the background, and draws a little coarser, so the picture stays smooth. What worked is remembered for two days. If your browser has its graphics acceleration switched off, switch it on: that helps most.
 
 **Learn the moves:** press "Practice moves" on the "Get ready" card. It shows one move after the other, and he does not hit back.
 
@@ -96,7 +98,8 @@ You can switch between them on the "Get ready" card and when the game is paused.
 - `src/moves.js`: the rest of the camera reading: names of the moves, strength, block, dodge, steps. The numbers are at the top.
 - `src/player.js`: the character, its outfits, and the picture of you. `FOLLOW` says how closely it follows you.
 - `src/stick.js`: how he stands, attacks, gets hit and falls.
-- `src/game.js`: rounds, distance and slides, his decisions, the game camera.
+- `src/game.js`: rounds, distance and slides, his decisions, the game camera. `watchPace` makes the picture coarser on slow computers.
+- `src/tracker.js`: the body model, which one is used on which computer, and when it changes to a lighter one. `src/eyes.js` runs it in the background, `src/camera.js` opens the webcam.
 
 **Known limits**
 
@@ -105,6 +108,7 @@ You can switch between them on the "Get ready" card and when the game is paused.
 - A low kick straight at the camera looks like a step. Turn a bit to the side, or swing the foot across.
 - When you stand side-on, the arm behind your body is harder to see.
 - A headbutt only counts when you are turned to him.
+- Slow computers were imitated on a fast Mac (no graphics chip, slow processor), not tested on a real one.
 - One person at a time.
 
 **The recorded movements** come from the CMU Graphics Lab motion library: "The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217."
