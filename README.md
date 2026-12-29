@@ -15,6 +15,19 @@ Use Chrome on a computer with a webcam, and allow the camera when asked. The fir
 
 You can switch between them on the "Get ready" card and when the game is paused.
 
+**Fight a friend**
+
+Press "Fight a friend" on the first screen. You get a link. Send it to your friend, and leave the page open. When your friend opens it, you each turn on your own camera. Punch to say that you are ready. Who wins two rounds wins.
+
+- You both play as a character. Your friend's character moves the way your friend moves, and your hits land on it.
+- Each computer decides about the hits on its own player. So what your own camera sees of you counts when you block or step away.
+- Fists up stop most punches and kicks, but only for a while: after many hits your guard breaks. Low kicks and body punches go under it, a push goes through it.
+- You cannot be out of the way for ever: a duck or a lean only counts for about a second.
+- If one of you stops, leaves the picture or loses the connection, the fight waits.
+- The link is for one friend. It works as long as this tab is open, also after you load the page again.
+
+*It does not connect?* The two computers talk to each other directly, and some networks do not allow that, for example at school or at work. Try another one, like the hotspot of a phone. Both of you need the newest version: load the page again.
+
 **Four levels,** on the first screen and when the game is paused
 
 | Level | What he does |
@@ -88,7 +101,7 @@ You can switch between them on the "Get ready" card and when the game is paused.
 
 **Keyboard, for testing:** ← → step, Shift or a double tap on an arrow slides, J K punch, I uppercut, Y hammer, F push, L kick, N low kick, O high kick, G knee, H headbutt, Space block, ↓ duck, ↑ jump, Q E lean, U hands up, T side-on, C outfit, V small camera picture, P pause, R restart, M sound.
 
-**Privacy:** the camera picture is read on your own computer and thrown away. It is never recorded or sent. The page blocks all connections to other servers, and Google's usage logging was removed from the body tracking library. The page itself comes from GitHub, which sees the usual visit data, such as the internet address.
+**Privacy:** the camera picture is read on your own computer and thrown away. It is never recorded or sent. When you play alone, the page connects to no other server. When you fight a friend, your body points and your hits go straight to your friend's computer, encrypted, and never the picture. Two free services help the two computers to find each other: the meeting service of PeerJS and an address service of Cloudflare. They see the internet address of both computers and nothing of the fight. Your friend's computer sees your internet address too, so play only with people you know. Google's usage logging was removed from the body tracking library. The page itself comes from GitHub, which sees the usual visit data, such as the internet address.
 
 **Changing things**
 
@@ -99,6 +112,7 @@ You can switch between them on the "Get ready" card and when the game is paused.
 - `src/player.js`: the character, its outfits, and the picture of you. `FOLLOW` says how closely it follows you.
 - `src/stick.js`: how he stands, attacks, gets hit and falls.
 - `src/game.js`: rounds, distance and slides, his decisions, the game camera. `watchPace` makes the picture coarser on slow computers.
+- `src/duel.js`: the fight against a friend: what goes over the line, the rounds, your friend's fighter. `src/net.js` connects the two computers. `DUEL` in `src/rules.js` has the numbers, such as how long a round lasts.
 - `src/tracker.js`: the body model, which one is used on which computer, and when it changes to a lighter one. `src/eyes.js` runs it in the background, `src/camera.js` opens the webcam.
 
 **Known limits**
@@ -109,7 +123,9 @@ You can switch between them on the "Get ready" card and when the game is paused.
 - When you stand side-on, the arm behind your body is harder to see.
 - A headbutt only counts when you are turned to him.
 - Slow computers were imitated on a fast Mac (no graphics chip, slow processor), not tested on a real one.
-- One person at a time.
+- One person in front of each camera.
+- The fight against a friend was tested with two browsers on one Mac, also with an imitated slow connection (up to half a second there and back), not yet between two homes.
+- Some pairs of networks cannot connect: there is no server that would pass the fight on.
 
 **The recorded movements** come from the CMU Graphics Lab motion library: "The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217."
 
