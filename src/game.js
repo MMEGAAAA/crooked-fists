@@ -2,16 +2,18 @@
 import { Moves, placement } from './moves.js';
 import { Sim, build } from './simpose.js';
 import { Stick, ATTACKS, dazed } from './stick.js';
-import { Hero, Me, OUTFITS, lands } from './player.js';
+import { Hero, Me, OUTFITS, lands, shield } from './player.js';
 import { Arena, EDGE } from './arena.js';
 import { FX, text } from './fx.js';
 import { FOES, LEVELS, tuned } from './foes.js';
-import { MOVE, STYLES, LEARN, Chain, named, weigh, HARD } from './rules.js';
+import { DOWN, MOVE, STYLES, LEARN, Chain, named, weigh, HARD } from './rules.js';
 import { Menu } from './menu.js';
+import { Duel, link, invited } from './duel.js';
+import { possible } from './net.js';
 import { View, INK, BONE, GOLD, BLUE, RED, TAU, clamp, lerp, rand, pick, smooth } from './ink.js';
 import * as snd from './sound.js';
 const { sfx } = snd, $ = id => document.getElementById(id);
-if (!$('v5')) { location.replace('./?v=5&t=' + Date.now()); await new Promise(() => 0); }      // the browser kept the page from before an update: get the new one
+if (!$('v7')) { location.replace('./?v=7&t=' + Date.now() + location.hash); await new Promise(() => 0); }      // the browser kept the page from before an update: get the new one
 
 const ROUND = 60, STEP = { far: .22, fast: 1.5 }, METRE = .95;                 // a step of one metre moves you this far in the ring
 const PUNCH = MOVE.straight.reach;
@@ -19,7 +21,8 @@ const TIPS = ['Hit hard: it hurts him twice as much', 'Both fists up in front of
 const FULL = 7;                                // seconds of full power
 
 const cv = $('c'), c = cv.getContext('2d', { alpha: false }), v = new View(), arena = new Arena(), fx = new FX(), calm = matchMedia('(prefers-reduced-motion:reduce)');
-const moves = new Moves(), sim = new Sim(), hero = new Hero(), me = new Me(), stick = new Stick(FOES[0].look);
+const moves = new Moves(), sim = new Sim(), hero = new Hero(), me = new Me(), puppet = new Stick(FOES[0].look);
+let stick = puppet, duel = null;                  // duel: the fight against a friend, see duel.js. Then stick is your friend's fighter
 const keep = { get(k, d) { try { return localStorage.getItem('sf-' + k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('sf-' + k, v); } catch { /* private window */ } } };
 const G = window.__game = {
   state: 'menu', mode: null, look: 'hero', outfit: 0, style: 0, level: 1, slide: null, steps: [], chain: new Chain(), train: null, view: true, foe: 0, round: 1, wins: [0, 0], me: 100, him: 80, clock: ROUND, t: 0, real: 0, px: -.6, base: -.6,
@@ -27,9 +30,9 @@ const G = window.__game = {
   ai: null, fly: [], lastBlock: -9, did: {}, lastFar: -9, poseAt: -9, seenFor: 0, lostFor: 0, okFor: 0, noLegs: 0, wait: 0
 };
 let cam = null, pose = null, aspect = 16 / 9, W = 0, H = 0;
-let tune = null; const foe = () => { const F = FOES[G.foe], L = LEVELS[G.level]; return tune?.theme === F && tune.level === L ? tune : tune = tuned(F, L); };
+let tune = null; const foe = () => { if (duel) return duel.foe; const F = FOES[G.foe], L = LEVELS[G.level]; return tune?.theme === F && tune.level === L ? tune : tune = tuned(F, L); };
 const speed = () => .94 ** (G.round - 1), gap = () => stick.x - G.px;
-const real = () => G.look === 'me' && G.mode === 'cam' && !!cam?.cut, who = () => real() ? me : hero;       // until the cut-out is ready, the character stands in
+const real = () => !duel && G.look === 'me' && G.mode === 'cam' && !!cam?.cut, who = () => real() ? me : hero;       // until the cut-out is ready, the character stands in
 me.src = () => cam?.cut; me.box = hero.box = [-EDGE - .25, 9];
 
 // ---------- size
@@ -60,7 +63,7 @@ function layout() {
 function onPose(lm, world, asp, t) {
   moves.dark = !!cam?.dark; moves.keen = G.mode !== 'cam' || G.state !== 'fight' && G.state !== 'setup' ? 0 : (stick.rag ? Math.abs(stick.B.hip[0] - G.px) : gap()) < 1.4 ? 1 : -1;
   const dt = clamp(t - (G.poseT ?? t - .033), .004, .2); G.poseT = t; pose = lm; aspect = asp; G.poseAt = performance.now() / 1000;
-  const ev = moves.push(t, lm, world, asp); hero.feed(lm, world, moves.state, dt); me.feed(lm, world, moves.state, dt, asp); quick(t); for (const e of ev) strike(e);
+  const ev = moves.push(t, lm, world, asp); hero.feed(lm, world, moves.state, dt); me.feed(lm, world, moves.state, dt, asp); quick(t); for (const e of ev) strike(e); duel?.pose(lm, world, t);
 }
 // One quick step is a slide: it takes you further than the step itself
 function quick(t) {
@@ -74,7 +77,8 @@ function slide(d) {
 function walk(dt) {
   const st = moves.state, F = stick.rag ? stick.B.hip[0] : stick.x, near = .40, want = G.base + clamp(st.near * METRE, -1.2, 2.4); G.rush = Math.max(0, (G.rush || 0) - dt); let x = G.px + (want - G.px) * (1 - Math.exp(-dt * (G.rush > 0 ? 34 : 14 + 22 * clamp(Math.abs(want - G.px) * 9))));
   if (['menu', 'won', 'lost'].includes(G.state) || G.hold) x = G.px;
-  if (!stick.rag && x > F - near) { stick.x = Math.min(EDGE - .1, x + near); x = stick.x - near; }                    // walking into him pushes him back
+  if (duel) { const top = F - near; if (!stick.rag && duel.here && x > top) x = G.px <= top ? top : G.px + (top - G.px) * (1 - Math.exp(-dt * 7)); }      // your friend decides where your friend is. If you both came too close, you both give way
+  else if (!stick.rag && x > F - near) { stick.x = Math.min(EDGE - .1, x + near); x = stick.x - near; }                    // walking into him pushes him back
   if (x < -EDGE + .1) { if (G.px > -EDGE + .1 && G.real - (G.ropeT || 0) > .6) { G.ropeT = G.real; arena.twang(-EDGE, .7); sfx.rope(.5); } x = -EDGE + .1; }
   G.vx = (x - G.px) / Math.max(.001, dt); G.px = x;
 }
@@ -84,13 +88,14 @@ const extra = () => G.fire > 0 ? .14 : 0, CHASE = .62;                        //
 function strike(e) {
   G.lastEvent = e; G.sawT = G.real; if (['won', 'lost'].includes(G.state)) { if (G.wait <= 0) next(); return; }
   if (!['setup', 'fight', 'intro'].includes(G.state)) return; const P = who(); if (P.tossed) { P.stand(G.px); return; }                       // a punch or a kick gets you up at once
+  if (duel && G.state === 'setup' && (G.okFor > .4 || G.mode === 'key')) duel.go();
   const kick = e.type === 'kick', R = stick.rag, B = stick.B, d = R ? B.hip[0] - G.px : gap(), st = moves.state, now = k => G.t - (G.did[k] ?? -9), fight = G.state === 'fight';
   // a strike is seen so early that the quick step or the jump it belongs to may only show a picture later, and a low hand may still come up. So its name can change until it lands
   const q = {}, look = () => { q.low = st.dodge === 'duck' || moves.now?.[e.side === 'left' ? 0 : 1]?.wy > .22; const slid = !!G.slide && G.real - G.slide.t < .6; q.slide ||= slid && G.slide.d > 0; q.air ||= (st.air > .2 || now('sky') < .12) && !(slid && st.air < .32); q.duck ||= st.dodge === 'duck' || now('duck') < .5; q.d = Math.min(q.d ?? d, R ? d : gap()); }; look();
   const name = () => { if (e.live) look(); return named(e, q.d, q); }, f = { e, t: 0, at: null, high: !q.low && (e.kind === 'hook' || Math.random() < .78) }, M = MOVE[name()];
   if (R) { f.on = R.air ? 'air' : 'floor'; f.part = f.on === 'air' ? 'chest' : ['hip', 'chest', 'head'].reduce((a, b) => Math.abs(B[b][0] - G.px - .2) < Math.abs(B[a][0] - G.px - .2) ? b : a); const far = B[f.part][0] - G.px - (f.on === 'air' ? .86 : .98) - Math.max(0, M.reach - .9) - extra(); f.ok = fight && far < (f.on === 'air' ? .75 : .5) && (f.on === 'air' || R.down || R.t > .5); if (f.ok) chase(far); }
   else { const far = d - M.reach - extra(); f.ok = far <= (fight ? CHASE : .25); if (f.ok && fight) { if (!evade(f, name())) chase(far); } }
-  f.how = () => f.on === 'floor' ? (kick ? 'stomp' : 'down') : f.on === 'air' && kick ? (q.air ? 'flykick' : 'high') : name(); if (fight) G.thrown++; sfx.whoosh(); for (const side of e.side === 'both' && e.type === 'punch' ? ['left', 'right'] : [e.side]) P.strike({ ...e, side }, () => f.at || target(f), f.ok, f.how, () => e.off); if (f.ok) G.fly.push(f); else if (!R) far();
+  f.how = () => f.on === 'floor' ? (kick ? 'stomp' : 'down') : f.on === 'air' && kick ? (q.air ? 'flykick' : 'high') : name(); if (fight) G.thrown++; sfx.whoosh(); for (const side of e.side === 'both' && e.type === 'punch' ? ['left', 'right'] : [e.side]) P.strike({ ...e, side }, () => f.at || target(f), f.ok, f.how, () => e.off); duel?.struck(f, e); if (f.ok) G.fly.push(f); else if (!R && (!duel || fight)) far();
 }
 // On the harder levels he gets out of the way of a single hit. Never in the middle of your combo, so many quick hits always pay
 function evade(f, how) {
@@ -113,11 +118,12 @@ function far() {
   G.miss++; if (G.real - G.lastFar < 1.1) return; G.lastFar = G.real; fx.word('Step closer', G.px + .42, 1.12, BONE, .72);
 }
 
-const TOP = ['upper', 'rising', 'elbow', 'hammer', 'flypunch'], DOWN = { upper: 'up', rising: 'up', low: 'feet', slidekick: 'feet', high: 'over', throw: 'over' };
+const TOP = ['upper', 'rising', 'elbow', 'hammer', 'flypunch'];
 function land(f) {
-  if (f.dodged || f.e.off) return;
+  if (f.dodged || f.e.off && !duel) return; if (f.e.off) return duel.off(f);
   if (G.state === 'fight') { if (stick.rag && !f.on) { f.on = stick.rag.air ? 'air' : 'floor'; f.part = 'chest'; } else if (!stick.rag) f.on = ''; }                          // he fell, or got up, while it was on its way: it still hits him
   const e = f.e, p = e.power, how = f.how(), kick = e.type === 'kick', M = MOVE[how] || MOVE.straight, A = G.ai, hot = G.fire > 0, S = STYLES[G.style], at = target(f), punch = !kick && e.type !== 'head', high = punch ? f.high && how !== 'body' || TOP.includes(how) : how === 'high' || how === 'head'; f.at = at;
+  if (duel) return G.state === 'fight' && duel.land(f, { how, p, M, hot, at, high, kick });
   if (G.state === 'setup') { stick.hit(how, p, high); stick.face = 'hurt'; hitSound(M, p); fx.hit(at[0] + .035, at[1], (M.big || .95) + p * .3); arena.cheer(.3); if (G.okFor > .4 || G.mode === 'key') begin(); return; }
   if (G.state !== 'fight') return; if (stick.rag) return loose(f, how, p, at);
   G.landed++; G.lastHit = how; G.miss = 0; const d = gap(), up = A.s === 'guard', shove = how === 'push' || how === 'throw', wall = up && !M.under && !shove, force = weigh(p, kick), hard = p > HARD;                 // hands up do not help against a kick to the legs, a hit in the belly or a push
@@ -240,19 +246,20 @@ hero.onStep = (x, k) => { if (['fight', 'setup', 'intro'].includes(G.state) && !
 hero.onBump = me.onBump = (x, s) => { sfx.fall(clamp(s * .5, .4, 1)); G.shake = Math.max(G.shake, 6 + s * 5); fx.dust(x, 0, 7, 1.3); };
 
 // ---------- flow
-const ALL = ['menu', 'setup', 'hud', 'shout', 'over', 'pause', 'keys', 'teach'];
+const ALL = ['menu', 'invite', 'setup', 'hud', 'shout', 'over', 'pause', 'keys', 'teach'];
 function show(...ids) { for (const i of ALL) $(i).hidden = !ids.includes(i); document.activeElement?.blur?.(); }
 const hudIds = () => ['hud', ...(G.train ? ['teach'] : G.mode === 'key' ? ['keys'] : [])];
 function shout(a, b) { const s = $('shout'); s.hidden = true; s.children[0].textContent = a; s.children[1].textContent = b || ''; s.children[1].hidden = !b; void s.offsetWidth; s.hidden = false; }
 function bars() {
-  const f = foe(); [['.me', G.me / 100], ['.him', G.him / f.hp]].forEach(([q, k], i) => { document.querySelectorAll(`${q} .bar i`).forEach(e => e.style.transform = `scaleX(${clamp(k)})`); document.querySelectorAll(`${q} .pips i`).forEach((e, n) => e.classList.toggle('on', G.wins[i] > n)); }); $('name').textContent = f.name; $('lv').textContent = f.level.name;
+  const f = foe(); [['.me', G.me / 100], ['.him', G.him / f.hp]].forEach(([q, k], i) => { document.querySelectorAll(`${q} .bar i`).forEach(e => e.style.transform = `scaleX(${clamp(k)})`); document.querySelectorAll(`${q} .pips i`).forEach((e, n) => e.classList.toggle('on', G.wins[i] > n)); }); $('name').textContent = f.name; $('lv').textContent = f.level.name; $('lv').hidden = !f.level.name;
 }
-function begin() { G.train = null; Object.assign(G, { hards: 0, hardest: 0, best: 0, landed: 0, landedCombos: 0, thrown: 0, dodged: 0, blocked: 0, floored: 0, power: 0 }); fight(); }
-function fight() { G.wins = [0, 0]; G.round = 1; G.power = Math.min(G.power, 100); stick.look = foe().look; if (arena.theme !== foe().theme) arena.paint(foe().theme, v); fx.clear(); startRound(); }
+function begin() { if (duel) return duel.go(); G.train = null; clean(); fight(); }
+function clean() { Object.assign(G, { hards: 0, hardest: 0, best: 0, landed: 0, landedCombos: 0, thrown: 0, dodged: 0, blocked: 0, floored: 0, power: 0 }); }
+function fight() { if (duel) return; G.wins = [0, 0]; G.round = 1; G.power = Math.min(G.power, 100); stick.look = foe().look; if (arena.theme !== foe().theme) arena.paint(foe().theme, v); fx.clear(); startRound(); }
 function startRound() {
   G.chain.clear(); G.steps.length = 0; Object.assign(G, { slide: null, pushT: -9, blockAt: -9, same: 0, prev: '', state: 'intro', wait: G.round === 1 ? 2.6 : 1.7, me: 100, him: foe().hp, clock: ROUND, combo: 0, slow: 0, fire: 0, miss: 0, fly: [], hold: false, ko: null, ai: { s: 'idle', t: 1, press: 0 } });
   G.base = -.56; moves.centre(); G.px = -.56; hero.at = me.at = G.px; hero.reset(); me.reset(); hero.update(.001, G.px); me.update(.001, G.px); stick.reset(G.round === 1 ? 1.5 : .95); stick.dizzy = 0; stick.cue = null; fx.bits = []; fx.words = [];
-  show(...hudIds()); bars(); $('clock').textContent = G.train ? '' : ROUND; snd.stopMusic(); snd.startMusic(foe().bpm); snd.room(true); arena.cheer(.5); snd.cheer(.4); if (G.train) return shout('Practice', 'Do each move once. He does not hit back.'); shout(G.round === 1 ? foe().name : `Round ${G.round}`, G.round === 1 ? `${foe().style}. ${foe().line}` : TIPS[(G.tip = (G.tip ?? -1) + 1) % TIPS.length]);
+  show(...hudIds()); bars(); $('clock').textContent = G.train ? '' : ROUND; snd.stopMusic(); snd.startMusic(foe().bpm); snd.room(true); arena.cheer(.5); snd.cheer(.4); if (duel) return duel.intro(); if (G.train) return shout('Practice', 'Do each move once. He does not hit back.'); shout(G.round === 1 ? foe().name : `Round ${G.round}`, G.round === 1 ? `${foe().style}. ${foe().line}` : TIPS[(G.tip = (G.tip ?? -1) + 1) % TIPS.length]);
 }
 function endRound(won, how = '', p = .5) {
   if (G.state !== 'fight') return; G.state = 'down'; G.wins[won ? 0 : 1]++; G.wait = 3; G.slow = 1.1; G.freeze = .18; G.shake = 28; G.fire = 0; sfx.ko(); snd.stopMusic(); arena.cheer(1); snd.cheer(1); G.ko = { t: 0, won }; stick.cue = null; stick.reach = null; stick.walk = 0;
@@ -269,16 +276,21 @@ function timeUp() {
   if (!stick.rag) stick.set(won ? 'stagger' : 'win', 100, 11); stick.face = won ? 'hurt' : 'glad'; if (won && G.wins[0] === 2) fx.confetti(G.px + .4); shout("Time's up", won ? 'You win the round' : `${foe().name} wins the round`);
 }
 function afterRound() {
+  if (duel) return duel.afterRound();
   if (G.wins[0] < 2 && G.wins[1] < 2) { G.round++; return startRound(); }
   const won = G.wins[0] === 2, last = G.foe === FOES.length - 1, how = G.mode === 'cam' ? 'Throw a punch' : 'Press J';
   G.state = won ? 'won' : 'lost'; G.wait = 1; show('over'); won ? sfx.win() : sfx.lose(); snd.room(false); if (won) { fx.confetti(G.px + .5, 60); hero.face = 'glad'; }
   $('oTitle').textContent = won ? (last ? 'You beat them all' : `${foe().name} is done`) : `${foe().name} wins`;
   $('oText').textContent = won ? (last ? `On ${foe().level.name}. ${G.level < LEVELS.length - 1 ? `Now try ${LEVELS[G.level + 1].name}? ` : ''}${how} to start from the top.` : `${FOES[G.foe + 1].name} is next. ${how} to go on.`) : `${how} to try again.`;
   $('again').textContent = won ? (last ? 'Play again' : `Fight ${FOES[G.foe + 1].name}`) : 'Try again';
+  stats();
+}
+function stats() {
   $('stats').innerHTML = ''; for (const [a, b] of [['Hits landed', G.landed], ['Best streak', G.best], ['Combos', G.landedCombos], ['Blocked', G.blocked], ['Dodged', G.dodged], ['Knock-downs', G.floored], ['Hard hits', G.hards], ['Fastest punch', G.hardest ? `${Math.round(G.hardest * 3.6)} km/h` : '-']]) { const x = document.createElement('dt'), y = document.createElement('dd'); x.textContent = a; y.textContent = b; $('stats').append(x, y); }
 }
-function next() { if (G.state === 'won') { G.foe = ring(G.foe + 1, FOES.length); keep.set('foe', G.foe); if (!G.foe) return begin(); } fight(); }
+function next() { if (duel) return duel.go(); if (G.state === 'won') { G.foe = ring(G.foe + 1, FOES.length); keep.set('foe', G.foe); if (!G.foe) return begin(); } fight(); }
 function menu(say) {
+  if (duel) { duel.close(); duel = null; stick = puppet; G.look = keep.get('look', 'hero'); }
   cam?.stop(); snd.stopMusic(); snd.room(false); G.state = 'menu'; G.mode = null; G.train = null; G.fire = 0; pose = null; moves.reset(); stick.look = foe().look; stick.reset(.95); if (arena.theme !== foe().theme) arena.paint(foe().theme, v); dress(); fx.clear(); G.fly = []; G.ai = null; show('menu'); $('msg').hidden = !say; $('msg').textContent = say || '';
 }
 
@@ -295,8 +307,13 @@ function learn(how) {
   const T = G.train; if (!T || T.end) return; if (how === 'side') how = 'front'; if (T.done.has(how) || !T.list.some(q => q.id === how)) return; T.done.add(how); sfx.full(); if (T.list[T.i].id === how) { T.wait = .9; $('tHow').textContent = 'Yes, that is it!'; }
   if (T.done.size === T.list.length) { T.end = 3; shout('You know them all', 'Now fight him.'); snd.cheer(1); arena.cheer(1); } $('tCount').textContent = `${T.done.size} of ${T.list.length}`; $('tDots').children[T.list.findIndex(q => q.id === how)].className = 'on';
 }
-function pause(title = 'Paused', line = '') { if (!['fight', 'intro'].includes(G.state)) return; G.back = G.state; G.state = 'paused'; G.auto = !!line; snd.stopMusic(); snd.room(false); $('pTitle').textContent = title; $('pText').textContent = line; $('pText').hidden = !line; dress(); show(...hudIds(), 'pause'); }
-function resume() { if (G.state !== 'paused') return; G.state = G.back; show(...hudIds()); if (G.state === 'fight' && ['wind', 'strike', 'late'].includes(G.ai.s)) idle(1); if (G.auto) { G.base = G.px; moves.centre(); } snd.startMusic(foe().bpm); snd.room(true); sfx.ready(); }
+function pause(title = 'Paused', line = '') {
+  if (!['fight', 'intro'].includes(G.state)) return; if (duel && title) duel.stop(line ? 'view' : 'stop'); Object.assign($('pTitle').dataset, { t: title, l: line }); $('resume').hidden = false;
+  G.back = G.state; G.state = 'paused'; G.auto = !!line; snd.stopMusic(); snd.room(false); $('pTitle').textContent = title; $('pText').textContent = line; $('pText').hidden = !line; dress(); show(...hudIds(), 'pause'); paint();
+}
+function resume() {
+  if (G.state !== 'paused') return; if (duel) { G.auto = false; if (!duel.free()) return; G.base = G.px; moves.centre(); G.state = 'intro'; G.wait = 1.4; show(...hudIds()); shout('Go on!'); snd.startMusic(foe().bpm); snd.room(true); return sfx.ready(); }
+  G.state = G.back; show(...hudIds()); if (G.state === 'fight' && ['wind', 'strike', 'late'].includes(G.ai.s)) idle(1); if (G.auto) { G.base = G.px; moves.centre(); } snd.startMusic(foe().bpm); snd.room(true); sfx.ready(); }
 
 // ---------- how you look
 function setLook(l) { G.look = l; keep.set('look', l); if (G.mode === 'cam') cam?.setCut(l === 'me'); dress(); }
@@ -307,30 +324,35 @@ function setLevel(i) { const k = G.him / foe().hp; G.level = i; keep.set('level'
 function setFoe(i) { G.foe = ring(i, FOES.length); keep.set('foe', G.foe); if (G.state === 'paused') { fight(); return; } stick.look = foe().look; arena.paint(foe().theme, v); dress(); }
 function setOutfit(i) { G.outfit = (i + OUTFITS.length) % OUTFITS.length; keep.set('outfit', G.outfit); hero.wear(OUTFITS[G.outfit]); dress(); }
 function dress() {
-  document.querySelectorAll('[data-look]').forEach(b => b.setAttribute('aria-pressed', b.dataset.look === G.look)); document.querySelectorAll('.looks').forEach(e => e.hidden = G.mode !== 'cam');
+  document.querySelectorAll('[data-look]').forEach(b => b.setAttribute('aria-pressed', b.dataset.look === G.look)); document.querySelectorAll('.looks').forEach(e => e.hidden = !!duel || G.mode !== 'cam'); document.body.classList.toggle('duo', !!duel); $('begin').textContent = duel ? 'I am ready' : 'Start now'; $('s3').textContent = duel ? 'Your friend is here' : 'Close enough to hit him'; if (duel) duel.dressed(); else $('begin').disabled = $('again').disabled = false;
   document.querySelectorAll('.levels').forEach(e => e.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', i === G.level))); document.querySelectorAll('.lvline').forEach(e => e.textContent = LEVELS[G.level].line);
   document.querySelectorAll('.stline').forEach(e => e.textContent = STYLES[G.style].line); document.querySelectorAll('.step').forEach(e => e.querySelector('b').textContent = e.dataset.step === 'style' ? STYLES[G.style].name : `Against ${FOES[G.foe].name}`);
-  document.querySelectorAll('.fits').forEach(e => { e.hidden = G.look === 'me' && G.mode === 'cam'; e.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', i === G.outfit)); });
+  document.querySelectorAll('.fits').forEach(e => { e.hidden = !duel && G.look === 'me' && G.mode === 'cam'; e.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', i === G.outfit)); });
 }
 document.querySelectorAll('.fits').forEach(e => OUTFITS.forEach((o, i) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'dot'; b.style.setProperty('--col', o.col); b.setAttribute('aria-label', o.name); b.title = o.name; b.onclick = () => setOutfit(i); e.append(b); }));
 document.querySelectorAll('.levels').forEach(e => LEVELS.forEach((o, i) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = o.name; b.onclick = () => setLevel(i); e.append(b); }));
 document.querySelectorAll('.step').forEach(e => { const st = e.dataset.step === 'style', [a, b] = e.querySelectorAll('button'), go = d => st ? setStyle(G.style + d) : setFoe(G.foe + d); a.onclick = () => go(-1); b.onclick = () => go(1); });
 document.querySelectorAll('[data-look]').forEach(b => b.onclick = () => setLook(b.dataset.look));
 
+// Before the first round: you see yourself, and check that the camera sees you
+function stage() {
+  snd.stopMusic(); snd.room(false); G.state = 'setup'; G.okFor = G.noLegs = G.miss = 0; G.base = G.px = -.56; G.fire = 0; G.fly = []; G.ai = null; if (duel) stick = duel.rival; stick.reset(.62); hero.at = me.at = G.px; hero.reset(); me.reset(); fx.clear(); sayNow = ''; if (arena.theme !== foe().theme) arena.paint(foe().theme, v); dress(); show('setup', ...(G.mode === 'key' ? ['keys'] : [])); duel?.kit.paint();
+}
 async function useCamera(look) {
-  snd.wake(); const b = $(look), all = [$('hero'), $('me')]; if (b.disabled) return; all.forEach(q => q.disabled = true); b.classList.add('wait'); $('msg').hidden = true; G.look = look; keep.set('look', look);
+  snd.wake(); const b = $(duel ? 'iCam' : look), all = [$('hero'), $('me'), $('iCam')], msg = $(duel ? 'iMsg' : 'msg'), was = duel; if (b.disabled) return; all.forEach(q => q.disabled = true); b.classList.add('wait'); if (duel) b.textContent = 'Starting camera…'; msg.hidden = true; G.look = look; if (!duel) keep.set('look', look);
   try {
     const { Camera } = await import('./camera.js'); cam = cam || new Camera(onPose); cam.onLost = () => menu('The camera stopped. Check that it is plugged in and try again.');
-    await cam.start(look === 'me'); moves.reset(); moves.even = 0; G.mode = 'cam'; G.state = 'setup'; G.okFor = G.noLegs = G.miss = 0; G.base = G.px = -.56; stick.reset(.62); hero.at = me.at = G.px; hero.reset(); me.reset(); me.pts = null; fx.clear(); sayNow = ''; dress(); show('setup');
+    await cam.start(look === 'me'); if (duel !== was) { cam.stop(); throw Object.assign(new Error('left'), { name: 'Left' }); } moves.reset(); moves.even = 0; G.mode = 'cam'; me.pts = null; stage();
   } catch (e) {
-    console.warn('camera:', e.name, e.message, e.cause || '');
+    if (e.name !== 'Left') console.warn('camera:', e.name, e.message, e.cause || '');
     const m = { NotAllowedError: 'The camera is blocked. Allow it in the browser’s address bar, then try again.', NotFoundError: 'No camera found. Plug one in, or use the keyboard.', NotReadableError: 'Another app is using the camera. Close it, then try again.', ModelError: e.cause?.message === 'graphics off' ? 'The graphics of this browser are switched off. Turn on “graphics acceleration” in its settings, or use the keyboard.' : /^(localhost|127\.)/.test(location.hostname) ? 'The body tracking did not load. Start the game with start.command, then try again.' : 'The body tracking did not load. Check the internet, reload the page and try again.' };
-    $('msg').textContent = m[e.name] || 'The camera did not start. Try again, or use the keyboard.'; $('msg').hidden = false;
+    if (e.name !== 'Left') { msg.textContent = m[e.name] || 'The camera did not start. Try again, or use the keyboard.'; msg.hidden = false; }
   }
-  all.forEach(q => q.disabled = false); b.classList.remove('wait');
+  all.forEach(q => q.disabled = false); b.classList.remove('wait'); $('iCam').textContent = 'Turn on my camera';
 }
 $('hero').onclick = () => useCamera('hero'); $('me').onclick = () => useCamera('me');
-$('kbd').onclick = () => { snd.wake(); G.mode = 'key'; moves.reset(); moves.even = .45; sim.hold = {}; sim.x = 0; sim.side = false; G.poseT = undefined; begin(); };
+const keyboard = () => { snd.wake(); G.mode = 'key'; moves.reset(); moves.even = .45; sim.hold = {}; sim.x = 0; sim.side = false; G.poseT = undefined; };
+$('kbd').onclick = () => { keyboard(); begin(); };
 const taps = {};      // two quick taps on an arrow are a slide
 $('begin').onclick = begin; $('learn').onclick = $('plearn').onclick = practice; $('tSkip').onclick = another; $('tFight').onclick = begin; $('back').onclick = $('quit').onclick = $('pquit').onclick = () => menu(); $('again').onclick = next; $('resume').onclick = resume; $('restart').onclick = fight;
 
@@ -341,7 +363,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyM') return snd.mute(); if (e.code === 'KeyV') { G.view = !G.view; return; } if (e.code === 'KeyC' && G.state !== 'menu') return setOutfit(G.outfit + 1);
   if (inGame && e.code === 'KeyR') return fight();
   if (e.code === 'KeyP') return G.state === 'paused' ? resume() : pause();
-  if (e.code === 'Escape') return G.state === 'fight' || G.state === 'intro' ? pause() : G.state !== 'menu' && menu();
+  if (e.code === 'Escape' && !$('invite').hidden) return menu(); if (e.code === 'Escape') return G.state === 'fight' || G.state === 'intro' ? pause() : G.state !== 'menu' && menu();
   if (G.mode !== 'key') return;
   if (KEYS[e.code] && !(document.activeElement instanceof HTMLButtonElement)) { sim.hold[KEYS[e.code]] = true; e.preventDefault(); }
   const way = { ArrowRight: 1, ArrowLeft: -1 }[e.code]; if (way) { if (G.real - (taps[way] ?? -9) < .28) { sim.dash(way); taps[way] = -9; } else taps[way] = G.real; } if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') sim.dash(sim.hold.away ? -1 : 1);
@@ -352,15 +374,34 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => { if (KEYS[e.code]) sim.hold[KEYS[e.code]] = false; });
 addEventListener('blur', () => { sim.hold = {}; });
-document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else { document.title = TITLE; duel?.line.wake(); } });
 addEventListener('resize', layout);
+
+// ---------- a fight against a friend: the invitation
+const TITLE = document.title, kit = { G, $, fx, snd, sfx, arena, moves, hero, show, shout, say, bars, stats, score, combo, charge, feel, hitSound, endRound, resume, stage, paint, pause: () => pause(''), hide: () => pause(),
+  round(first) { if (first) clean(); G.train = null; fx.clear(); if (arena.theme !== foe().theme) arena.paint(foe().theme, v); startRound(); },
+  arrived() { if (document.hidden) document.title = 'Your friend is here!'; if (['menu', 'setup'].includes(G.state)) sfx.full(); } };
+function friend(code) {
+  snd.wake(); duel = new Duel(kit, code); duel.rival.hero.onStep = (x, k) => { if (['fight', 'setup', 'intro'].includes(G.state)) { sfx.step(k ? .8 : .4); fx.dust(-x, 0, k ? 3 : 1, k ? .9 : .5); } }; duel.rival.hero.onBump = (x, s) => hero.onBump(-x, s); $('iLink').value = link(duel.code); $('iCopy').textContent = $('sCopy').textContent = 'Copy link'; $('iMsg').hidden = true; dress(); card(!code); paint();
+}
+// yours: you invite somebody. If not, somebody has invited you
+function card(yours) { $('iTitle').textContent = yours ? 'Fight a friend' : 'You are invited to a fight'; $('iText').textContent = yours ? 'Send this link to your friend, and leave this page open.' : 'Your friend is waiting for you in the ring.'; $('iRow').hidden = !yours; show('invite'); }
+function paint() {
+  if (!duel) return; const s = duel.words(), why = duel.why(); $('iSay').textContent = s; $('iSay').classList.toggle('yes', duel.here); $('begin').disabled = !duel.here || duel.ready; $('sCopy').hidden = !duel.host || duel.here;
+  if (G.state === 'paused') { const [a, b] = why || [$('pTitle').dataset.t || 'Paused', $('pTitle').dataset.l || '']; $('pTitle').textContent = a; $('pText').textContent = b; $('pText').hidden = !b; $('resume').hidden = !duel.hold; }
+  if (['won', 'lost'].includes(G.state)) { const how = G.mode === 'cam' ? 'Throw a punch' : 'Press J', him = duel.his?.ready; $('oText').textContent = !duel.here ? s : duel.ready ? 'Waiting for your friend…' : `${him ? 'Your friend wants to fight again. ' : ''}${how} to fight again.`; $('again').textContent = 'Fight again'; $('again').disabled = !duel.here || duel.ready; }
+}
+async function copy(b) { const f = $('iLink'); try { await navigator.clipboard.writeText(f.value); } catch { f.hidden = false; f.select(); document.execCommand('copy'); } b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy link'; }, 2500); }
+$('friend').onclick = () => friend(''); $('friend').hidden = !possible(); $('iCopy').onclick = $('sCopy').onclick = e => copy(e.currentTarget); $('iLink').onclick = e => e.currentTarget.select(); $('iBack').onclick = () => menu();
+$('iCam').onclick = () => { if (!duel) friend(invited()); useCamera('hero'); }; $('iKey').onclick = () => { if (!duel) friend(invited()); keyboard(); stage(); };
+addEventListener('pagehide', () => duel?.close()); addEventListener('pageshow', e => { if (e.persisted && duel) menu(); });
 
 // ---------- setup and "where did you go"
 let sayT = 0, sayNow = '';
 function say(s) { if (s !== sayNow && G.real - sayT > .5) { $('say').textContent = sayNow = s; sayT = G.real; } }
 function setupStep(dt) {
-  const p = placement(pose); G.okFor = p.ok ? G.okFor + dt : 0; G.noLegs = p.ok && !p.legs ? G.noLegs + dt : 0; const near = gap() <= PUNCH;
-  $('s1').classList.toggle('yes', p.ok); $('s2').classList.toggle('yes', p.legs); $('s3').classList.toggle('yes', p.ok && near);
+  const p = G.mode === 'key' ? { ok: true, legs: true } : placement(pose); G.okFor = p.ok ? G.okFor + dt : 0; G.noLegs = p.ok && !p.legs ? G.noLegs + dt : 0; const near = gap() <= PUNCH;
+  $('s1').classList.toggle('yes', p.ok); $('s2').classList.toggle('yes', p.legs); $('s3').classList.toggle('yes', p.ok && near); if (duel) return duel.setup(p);
   if (!p.ok) say(p.say); else if (!p.legs && G.noLegs < 5) say(p.say); else say(near ? 'Now punch him to start!' : 'Step closer to him.');
   if (p.ok) go(G.miss > 3 ? .7 : 1.12, .35); else stick.walk = 0; G.stepT = (G.stepT || 0) + dt; if (G.okFor > 9) go(.75, .35);                // no room to walk: he comes to you
 }
@@ -376,7 +417,7 @@ function watch(dt) {
 let was = performance.now();
 let odd = false;
 let shown = 0;
-function frame(now) { if (shown && !G.fast) watchPace(now - shown); shown = now; odd = !odd; if (!G.fast && !(odd && G.state === 'menu')) tick(now); requestAnimationFrame(frame); }      // the menu is happy with half the pictures, and the fan stays quiet
+function frame(now) { requestAnimationFrame(frame); if (shown && !G.fast) watchPace(now - shown); shown = now; odd = !odd; if (!G.fast && !(odd && G.state === 'menu')) tick(now); }      // the menu is happy with half the pictures, and the fan stays quiet
 G.tick = (ms, paint = false) => { tick(was + ms, paint); };      // for tests: run the game without waiting for the screen
 function tick(now, paint = true) {
   const r = Math.min(.05, Math.max(0, (now - was) / 1000)); was = now; G.real += r;
@@ -384,7 +425,7 @@ function tick(now, paint = true) {
   step(r); if (paint) draw();
 }
 function step(r) {
-  watch(r); if (G.state === 'paused') return;
+  duel?.watch(); watch(r); if (G.state === 'paused') return; if (duel && G.state === 'fight') G.slow = 0;      // two clocks cannot go slow together
   let dt = r; G.slow = Math.max(0, G.slow - r); if (G.slow > 0) dt *= .28; if (G.freeze > 0) { G.freeze -= r; dt = 0; stick.flash = Math.max(0, stick.flash - r); }
   G.t += dt; G.shake *= Math.exp(-r * 9); G.red = Math.max(0, G.red - r * 1.5); G.zoom *= Math.exp(-r * 6); if (G.ko) G.ko.t += r;
   if (G.state === 'setup') { notes(); setupStep(r); }
@@ -393,14 +434,14 @@ function step(r) {
     if (G.wait <= 0) { if (G.state === 'intro') { G.state = 'fight'; $('shout').hidden = true; sfx.bell(); idle(rand(.8, 1.3)); } else if (G.state === 'down') afterRound(); }
   }
   if (G.state === 'fight') {
-    notes(); think(dt); if (G.state === 'fight' && !G.train) { G.clock -= dt; $('clock').textContent = Math.max(0, Math.ceil(G.clock)); if (G.clock <= 0) timeUp(); }
+    notes(); duel ? duel.think(r) : think(dt); if (G.state === 'fight' && !G.train) { G.clock -= duel ? r : dt; $('clock').textContent = Math.max(0, Math.ceil(G.clock)); if (G.clock <= 0) duel ? duel.timeUp() : timeUp(); }
     if (G.comboT > 0 && (G.comboT -= dt) <= 0) G.combo = 0; if (G.fire > 0) { G.fire = Math.max(0, G.fire - dt); G.power = G.fire / FULL * 100; } else if (G.power >= 100 && moves.state.high) ignite();
   }
   if (G.state === 'menu') {
     cards.step(r); G.warm = (G.warm || 1.5) - dt; if (G.warm <= 0) { if (G.pr) { stick.set('idle'); G.pr = 0; G.warm = rand(.7, 1.6); } else { stick.set(ATTACKS[pick(['jab', 'hook', 'foot'])].go, 500, 30); G.pr = 1; G.warm = .22; } }
   }
   walk(r); hero.power = me.power = G.fire > 0 ? 1 : 0; const P = who(), body = G.freeze > 0 ? 0 : r * (G.slow > 0 && G.state !== 'fight' ? .3 : 1); if (body) { if (hero.faceT > 0 && (hero.faceT -= r) <= 0) hero.face = 'calm'; hero.update(body, G.px); me.update(body, G.px); }
-  const roped = stick.x; stick.update(dt); if (!stick.rag && stick.x > EDGE - .08) { const hard = stick.vx > .5; stick.x = EDGE - .08; if (stick.vx > .15) { arena.twang(EDGE, clamp(stick.vx, .3, 1.2)); sfx.rope(clamp(stick.vx, .3, 1)); stick.vx *= -.55; if (hard && G.state === 'fight' && G.ai.s === 'idle') { const pushed = G.t - (G.pushT ?? -9) < 1.1; stagger(pushed ? 1.2 : .6); if (pushed) { fx.word('Into the ropes!', stick.x - .25, 1.12, GOLD, .9); charge(4); } } } }
+  stick.update(duel ? body : dt); if (!duel && !stick.rag && stick.x > EDGE - .08) { const hard = stick.vx > .5; stick.x = EDGE - .08; if (stick.vx > .15) { arena.twang(EDGE, clamp(stick.vx, .3, 1.2)); sfx.rope(clamp(stick.vx, .3, 1)); stick.vx *= -.55; if (hard && G.state === 'fight' && G.ai.s === 'idle') { const pushed = G.t - (G.pushT ?? -9) < 1.1; stagger(pushed ? 1.2 : .6); if (pushed) { fx.word('Into the ropes!', stick.x - .25, 1.12, GOLD, .9); charge(4); } } } }
   for (const f of G.fly) { f.t += r; if (f.t >= lands(f.how()) && !(f.e.live && f.t < .16 && f.e.type === 'kick') && !f.done) { f.done = true; land(f); } } G.fly = G.fly.filter(f => !f.done);
   arena.step(r); fx.step(dt, r);
   look(r);
@@ -410,7 +451,9 @@ function step(r) {
 const fallen = () => who() === hero ? hero.rag?.B.hip[0] ?? G.px : G.px - (me.down ? .3 : 0);
 function look(r) {
   let x, z; const F = stick.rag ? stick.B.hip[0] : stick.x, span = Math.abs(F - G.px) + .58, tall = stick.rag?.air || who().tossed ? H * .58 : H * .72, wide = clamp(W * .62 / span, Math.min(H * .55, W * .86 / span), tall) / v.base; let floor = H * .875;
-  if (G.state === 'menu') { x = .95 - (W * .36) / v.base; z = 1; }
+  if (G.state === 'menu') {
+    const asks = !$('invite').hidden; x = .95 + W * (!asks ? -.36 : W > 760 ? .20 : 0) / v.base; z = 1; if (asks && W <= 760) { if (!(G.real < G.cardAt + .15)) { G.cardAt = G.real; G.cardTop = $('invite').getBoundingClientRect().top || H; } floor = Math.min(floor, G.cardTop - H * .03); z = Math.max(H * .16, (floor - H * .06) / 1.06) / v.base; }
+  }
   else if (G.state === 'setup' || G.state === 'won' || G.state === 'lost') { const card = W > 760 ? Math.min(430, W * .46) + W * .04 : 0; const me0 = G.state === 'lost' && (who().down || who().rag) ? fallen() - .3 : G.px, end = G.state !== 'setup', F1 = clamp(F, me0, me0 + (end ? 2.2 : 1.5)), room = end ? .95 : .7; z = clamp((W - card) * (end ? .82 : .66) / (F1 - me0 + (end ? .95 : .6)), H * (end ? .28 : .42), H * .62) / v.base; x = (me0 + F1) / 2 + card / 2 / (v.base * z);
     // a small or square window has the card at the bottom: the ring moves up, so the fighters stand above it
     if (!card) { if (!(G.real < G.cardAt + .15)) { G.cardAt = G.real; G.cardTop = $(G.state === 'setup' ? 'setup' : 'over').getBoundingClientRect().top || H; } floor = Math.min(floor, G.cardTop - H * .03); const top = G.state === 'setup' && G.mode === 'cam' ? H * .06 + Math.min(W * .27, H * .42) / aspect : H * .06; z = Math.max(H * .16, Math.min(W * .86 / (F1 - me0 + room), (floor - top) / 1.06)) / v.base; } }
@@ -431,7 +474,7 @@ function draw() {
 function mark() {
   if (stick.rag) return; const near = gap() <= PUNCH + extra(), X = v.X(stick.x), y = v.floor + v.u * .012; c.save(); c.translate(X, y); c.scale(1, .2); c.lineCap = 'round'; c.strokeStyle = near ? GOLD : 'rgba(255,255,255,.55)'; c.lineWidth = v.u * (near ? .03 : .018); if (!near) c.setLineDash([v.u * .05, v.u * .06]); c.beginPath(); c.arc(0, 0, v.u * .27, 0, TAU); c.stroke(); c.restore();
 }
-function guardArc(P) { if (!moves.state.block || !['fight', 'setup', 'intro'].includes(G.state)) return; const h = v.at(P.head), r = v.u * .17; c.save(); c.strokeStyle = '#5b93ff'; c.lineCap = 'round'; for (const [q, w, a] of [[0, .016, .95], [.026, .008, .5]]) { c.globalAlpha = a; c.lineWidth = v.u * w; c.beginPath(); c.arc(h[0] - v.u * .02, h[1] + r * .25, r + q * v.u, -.85, .85); c.stroke(); } c.restore(); }
+function guardArc(P) { if (moves.state.block && ['fight', 'setup', 'intro'].includes(G.state)) shield(c, v, P.head); }
 function cue() {                                        // the warning: a ring closes on the fist or foot about to strike
   const A = G.ai; if (G.state !== 'fight' || !A || A.s !== 'wind' && A.s !== 'strike' || stick.rag) return;
   const hv = A.atk.heavy, col = hv ? RED : BLUE, k = A.s === 'wind' ? Math.max(0, A.t / A.len) : 0, B = stick.B, p = v.at(B[A.atk.limb]), u = v.u, r = u * .042;
@@ -460,5 +503,5 @@ function camView() {
 }
 
 const cards = new Menu($('pHero'), $('pMe'));
-G.outfit = clamp(+keep.get('outfit', 0) || 0, 0, OUTFITS.length - 1); G.style = clamp(+keep.get('style', 0) || 0, 0, STYLES.length - 1); G.level = clamp(Math.round(+keep.get('level', 1)), 0, LEVELS.length - 1) || 0; G.foe = clamp(Math.round(+keep.get('foe', 0)) || 0, 0, FOES.length - 1); hero.wear(OUTFITS[G.outfit]); layout(); menu(); dress(); requestAnimationFrame(frame);
-Object.assign(G, { size, hero, meP: me, stick, moves, sim, fx, arena, viewport: v, begin, practice, setLevel, setFoe, slide, retune: () => { tune = null; } }); Object.defineProperty(G, 'cam', { get: () => cam });      // for the tests
+G.outfit = clamp(+keep.get('outfit', 0) || 0, 0, OUTFITS.length - 1); G.style = clamp(+keep.get('style', 0) || 0, 0, STYLES.length - 1); G.level = clamp(Math.round(+keep.get('level', 1)), 0, LEVELS.length - 1) || 0; G.foe = clamp(Math.round(+keep.get('foe', 0)) || 0, 0, FOES.length - 1); hero.wear(OUTFITS[G.outfit]); layout(); menu(); dress(); if (invited()) { if (possible()) { card(false); $('iSay').textContent = ''; } else { $('msg').textContent = 'This browser cannot connect you to a friend. Open the link in Chrome.'; $('msg').hidden = false; } } requestAnimationFrame(frame);
+Object.assign(G, { size, hero, meP: me, moves, sim, fx, arena, viewport: v, begin, practice, setLevel, setFoe, slide, retune: () => { tune = null; } }); for (const [k, get] of [['cam', () => cam], ['stick', () => stick], ['duel', () => duel]]) Object.defineProperty(G, k, { get });      // for the tests

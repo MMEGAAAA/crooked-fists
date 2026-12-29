@@ -25,6 +25,7 @@ export const MOVE = {
 MOVE.side = MOVE.front;
 // How much a hit counts. p: how hard, from 0 to 1; .4 is your normal hit. A soft one does less than half the damage, one with all your strength almost three times as much
 export const HARD = .7, weigh = (p, kick) => { const w = p < .4 ? .4 + p * 1.5 : 1 + (p - .4) * 2.85; return kick ? 1 + (w - 1) * .6 : w; };
+export const DOWN = { upper: 'up', rising: 'up', low: 'feet', slidekick: 'feet', high: 'over', throw: 'over' };      // how a hit takes somebody off his feet
 export const KICKS = ['low', 'front', 'side', 'high', 'knee', 'slidekick', 'flykick'];
 
 // The name of a move. d: how far away he is. q: what you were doing when it began { air, slide, duck, low }
@@ -61,6 +62,33 @@ export class Chain {
   clear() { this.s = ''; this.t = -9; }
   // gives the combo that this hit completes
   add(how, t) { if (t - this.t > 1.25) this.s = ''; this.t = t; this.s = (this.s + (LETTER[how] || '-')).slice(-6); const c = COMBOS.find(q => q.re.test(this.s)); if (c) this.s = ''; return c; }
+}
+
+// ---------- two people against each other
+// hp: how much damage somebody can take. wall: what his guard holds before it breaks. open: seconds without a guard after that. safe: seconds after getting up in which nothing throws him again
+// air, floor: so many hits count while he flies, and while he lies there. block, perfect, dodge: his hands were up this short ago, came up this short ago, he got out of the way this short ago
+export const DUEL = { hp: 170, wall: 8, open: 1.3, safe: 2, air: 4, floor: 2, block: .2, perfect: .3, dodge: .22 };
+const HEAD = ['duck', 'left', 'right', 'back', 'dash'], BODY = ['left', 'right', 'back', 'dash'], LEGS = ['air', 'back', 'dash'], AWAY = { upper: BODY, rising: BODY, hammer: BODY, body: BODY, front: BODY, side: BODY, knee: BODY, push: BODY, throw: BODY, low: LEGS, slidekick: LEGS };      // what gets you away from which move
+// What a blow does to the one it reaches. His own computer decides it, so his own hands and his own steps always count.
+// b: the blow { how, p: how hard, 0 to 1, kick, high: at the head, hot: full power, S: the style of the one who hits }
+// s: the one who is hit { did: { duck, left...: seconds since he did it }, block, up: seconds since his hands were up, and since they came up, rest: since his last perfect block, gap, hp: 0 to 100, wall, open, safe, limp, down: 'air' or 'floor' when he is off his feet, n: hits since then, same, run: how often this move came in a row, and how many hits }
+export function judge(b, s) {
+  const how = b.how, p = b.p, M = MOVE[how] || MOVE.straight, S = b.S || STYLES[0], force = weigh(p, b.kick), shove = how === 'push' || how === 'throw', hot = b.hot ? 1.5 : 1;
+  if (s.down) {
+    const air = s.down === 'air', n = s.n + 1, most = air ? DUEL.air : DUEL.floor; if (n > most) return { r: 'gone' };
+    return { r: 'hit', down: s.down, n, away: air && n === most, d: (air ? b.kick ? 8.2 : 6.2 : b.kick ? 4.8 : 3.8) * force * Math.max(.3, 1 - (n - 1) * .22) * hot * (S.mul[air ? how : b.kick ? 'stomp' : 'down'] || 1), to: '', back: 0 };
+  }
+  const way = (AWAY[how] || (b.high ? HEAD : BODY)).find(k => s.did[k] < DUEL.dodge); if (way) return { r: 'dodge', way };
+  if (s.gap > M.reach + .45) return { r: 'gone' };                              // he had left before it came
+  const up = s.block < DUEL.block && !s.open;
+  if (up && !M.under && !shove) {
+    if (s.up < DUEL.perfect && s.rest > 1.5) return { r: 'perfect' };
+    const wall = s.wall - (b.hot ? 3 : M.wall) * (p > HARD ? 2 : 1); return { r: 'block', d: M.dmg * force * (M.big ? .16 : .08), wall, broken: wall <= 0, back: M.big ? .10 : .03 };
+  }
+  const tired = (M.big ? Math.max(.5, 1 - Math.max(0, (s.same || 0) - 2) * .17) : 1) * Math.min(1, Math.max(.5, 1 - Math.max(0, (s.run || 0) - 4) * .05) + Math.max(0, p - .4));      // the same big move again and again gets weaker, and so does a long flurry of soft punches
+  const d = M.dmg * force * (S.mul[how] || 1) * hot * tired * (s.open ? 1.35 : 1) * (s.safe ? .6 : 1), half = s.hp > 50 && s.hp - d / DUEL.hp * 100 <= 50, easy = s.open || b.hot;
+  const flat = ['upper', 'rising', 'throw', 'slidekick', 'flykick'].includes(how) || how === 'low' && (s.limp || easy || p > .85 || S.sweep) || how === 'high' && (easy || p > .55) || how === 'flypunch' && (easy || p > .5) || how === 'hook' && p > .9 || (how === 'front' || how === 'side') && (b.hot || s.open && p > .55) || half && !shove && (M.big || s.open || p > .55);
+  return { r: 'hit', d, to: flat && !s.safe ? DOWN[how] || 'back' : '', daze: !!M.daze && !s.safe || up && shove, back: how === 'push' ? .36 : M.big ? .09 : .025 };
 }
 
 // Practice: every move, and how you do it in front of the camera and on the keyboard. side: turn to him first

@@ -7,11 +7,15 @@ const mask = (c, R, rnd, INK) => {           // cloth over the whole head but th
   c.save(); c.beginPath(); c.arc(0, 0, R * 1.01, 0, TAU); c.clip(); c.fillStyle = '#2c3a38'; c.beginPath(); c.moveTo(-R * 1.2, -R * 1.2); c.lineTo(R * 1.2, -R * 1.2); c.lineTo(R * 1.2, -R * (.30 + rnd() * .05)); c.quadraticCurveTo(0, -R * .52, -R * 1.2, -R * .22); c.closePath(); c.fill();
   c.beginPath(); c.moveTo(-R * 1.2, R * .30); c.quadraticCurveTo(0, R * (.06 + rnd() * .05), R * 1.2, R * .20); c.lineTo(R * 1.2, R * 1.2); c.lineTo(-R * 1.2, R * 1.2); c.closePath(); c.fill(); c.strokeStyle = 'rgba(255,255,255,.18)'; c.lineWidth = R * .05; for (let i = 0; i < 4; i++) { c.beginPath(); c.moveTo(-R * .8 + i * R * .4, R * (.5 + i * .06)); c.lineTo(-R * .5 + i * R * .42, R * (.72 + i * .05)); c.stroke(); } c.restore();
 };
+const visor = col => (c, R, rnd, INK) => { c.save(); c.beginPath(); c.arc(0, 0, R, 0, TAU); c.clip(); c.fillStyle = col; c.strokeStyle = INK; c.lineWidth = R * .06; c.beginPath(); c.moveTo(-R * 1.1, -R * .34); c.quadraticCurveTo(0, -R * (.62 + rnd() * .04), R * 1.1, -R * .30); c.lineTo(R * 1.1, R * .12); c.quadraticCurveTo(R * .35, R * .34, R * .1, R * .10); c.quadraticCurveTo(-R * .2, R * .30, -R * 1.1, R * .12); c.closePath(); c.fill(); c.stroke(); c.restore(); };
 export const OUTFITS = [
   { name: 'Scarf', col: '#f5b52e', cloth: 'scarf', brow: 1 },
   { name: 'Ninja', col: '#2fae83', cloth: 'tails', wear: mask, noMouth: true },
-  { name: 'Cape', col: '#8f5bd6', cloth: 'cape', wear(c, R, rnd, INK) { c.save(); c.beginPath(); c.arc(0, 0, R, 0, TAU); c.clip(); c.fillStyle = '#8f5bd6'; c.strokeStyle = INK; c.lineWidth = R * .06; c.beginPath(); c.moveTo(-R * 1.1, -R * .34); c.quadraticCurveTo(0, -R * (.62 + rnd() * .04), R * 1.1, -R * .30); c.lineTo(R * 1.1, R * .12); c.quadraticCurveTo(R * .35, R * .34, R * .1, R * .10); c.quadraticCurveTo(-R * .2, R * .30, -R * 1.1, R * .12); c.closePath(); c.fill(); c.stroke(); c.restore(); }, eyes: '#fff' }
+  { name: 'Cape', col: '#8f5bd6', cloth: 'cape', wear: visor('#8f5bd6'), eyes: '#fff' }
 ];
+
+// The same outfit in red, for a friend who has chosen the same as you
+export const twin = o => ({ ...o, col: '#e2493a', wear: o.cloth === 'cape' ? visor('#e2493a') : o.wear });
 
 // Seconds: out to the target, there, and back. Every move has its own path further down, so an uppercut looks like an uppercut
 const PLAN = { straight: [.065, .045, .19], hook: [.065, .05, .20], upper: [.075, .20, .24], head: [.09, .06, .24], down: [.09, .06, .24], low: [.12, .08, .24], front: [.12, .07, .26], side: [.12, .07, .26], high: [.125, .09, .28], knee: [.12, .10, .26], stomp: [.13, .07, .26],
@@ -158,11 +162,14 @@ export class Hero extends Player {
   }
   // where: 'head' throws your head back, 'belly' folds you over it, 'top' pushes your head down
   hurt(p, where) { const H = this.H, [x, y, c, b] = { head: [-4.2, .9, -1.6, .2], belly: [1.7, -3.0, .3, -2.9], top: [.9, -4.6, .2, -.8], feet: [.8, -1.2, .4, -1.6] }[where]; H.u += x * p; H.w += y * p; H.d += c * p; H.e += b * p; this.red = 1; this.face = 'hurt'; this.faceT = .35 + p * .1; }
-  // Off your feet for a moment. how: 'up' thrown by an uppercut, 'feet' legs kicked away
+  // Off your feet for a moment. how: 'up' thrown by an uppercut, 'feet' legs kicked away, 'over' turned over, 'back' pushed over
   toss(how) {
-    if (this.rag) return; this.S = []; this.rag = new Rag(this.full(), () => [0, 0], this.box || [-1.75, 9]); const R = this.rag; if (how === 'up') { R.go(-.42, 1.55, -2.4, -1); for (const k of ['hF', 'hB', 'fF', 'fB']) R.nudge(k, rand(-.3, .3), rand(-.8, -.3)); } else { R.go(-.08, .22, -4.8, -1); for (const k of ['fF', 'fB']) R.nudge(k, 1.5, 1.1); for (const k of ['hF', 'hB']) R.nudge(k, rand(-.4, .4), 1); }
+    if (this.rag) return; this.S = []; this.rag = new Rag(this.full(), () => [0, 0], this.box || [-1.75, 9]); const R = this.rag; if (how === 'up') { R.go(-.42, 1.55, -2.4, -1); for (const k of ['hF', 'hB', 'fF', 'fB']) R.nudge(k, rand(-.3, .3), rand(-.8, -.3)); } else if (how === 'over') { R.go(-.85, .9, -3.6, -1); R.nudge('head', -.9, -.4); } else if (how === 'back') { R.go(-.95, .62, -2.2, -1); R.nudge('head', -.5, .1); } else { R.go(-.08, .22, -4.8, -1); for (const k of ['fF', 'fB']) R.nudge(k, 1.5, 1.1); for (const k of ['hF', 'hB']) R.nudge(k, rand(-.4, .4), 1); }
     R.bump = (x, v) => this.onBump?.(x, v); this.upAt = .22; this.face = 'out'; this.faceT = 0;
   }
+  get aloft() { return !!this.rag?.air; }
+  // hit again while you fly. away: the last one sends you off
+  float(p, n, away) { const R = this.rag; if (!R) return; if (away) return R.go(-.95 - p * .4, .62, -1.6, -1, 0); R.go(-.22 - p * .12, Math.max(.35, 1.35 - n * .22), -.6, -1, .1); for (const k of ['hF', 'hB', 'fF', 'fB']) R.nudge(k, rand(-.4, .4), rand(-.5, .5)); }
   // back on your feet: from where he lies into your own pose
   stand(x = this.at) {
     const B = this.rag?.B; if (!B || !this.rag.down && this.rag.t < 2.5) return; this.rag = null; this.upAt = 0; this.K.x = clamp(B.hip[0] - x, -.6, .3); this.K.v = 0; this.at = x + this.K.x; this.hipY = B.hip[1]; this.lift = 0; this.wake = .55; this.face = 'hurt'; this.faceT = .5; const n = k => [B[k][0] - B.hip[0], B[k][1] - B.hip[1]], J = this.J || {};
@@ -224,7 +231,9 @@ export class Me extends Player {
     this.haunt(dt);
   }
   snap() { return { at: this.at, a: this.turned, G: this.G }; }
-  toss(how) { if (this.T || this.down) return; this.S = []; this.T = { t: 0, how, y: 0 }; }
+  toss(how) { if (this.T || this.down) return; this.S = []; this.T = { t: 0, how: how === 'over' ? 'up' : how, y: 0 }; }
+  get aloft() { return !!this.T && !this.T.hit; }
+  float(p, n, away) { if (this.aloft) this.T.t = Math.min(this.T.t, away ? .36 : .27); }
   stand() { if (this.T && this.T.hit) this.T.t = Math.max(this.T.t, (this.T.how === 'up' ? .72 : .36) + .30); }
   get tossed() { return !!this.T; }
   get low() { return [this.at + .09, .06]; }
@@ -260,6 +269,8 @@ export class Me extends Player {
     }
   }
 }
+// the blue arc in front of a face with both hands up
+export function shield(c, v, head) { const h = v.at(head), r = v.u * .17; c.save(); c.strokeStyle = '#5b93ff'; c.lineCap = 'round'; for (const [q, w, a] of [[0, .016, .95], [.026, .008, .5]]) { c.globalAlpha = a; c.lineWidth = v.u * w; c.beginPath(); c.arc(h[0] - v.u * .02, h[1] + r * .25, r + q * v.u, -.85, .85); c.stroke(); } c.restore(); }
 // full power: short ink strokes around a big fist, like in a comic
 function strong(c, v, p, r, seed) { c.save(); c.lineCap = 'round'; for (const [w, col] of [[.013, INK], [.006, '#fff']]) { const d = dice(seed * 31 + 7); c.strokeStyle = col; c.lineWidth = v.u * w; for (let i = 0; i < 7; i++) { const a = i / 7 * TAU + d() * .5, l = r * (1.0 + d() * .16), m = l + r * (.34 + d() * .25); c.beginPath(); c.moveTo(p[0] + Math.cos(a) * l, p[1] + Math.sin(a) * l); c.lineTo(p[0] + Math.cos(a) * m, p[1] + Math.sin(a) * m); c.stroke(); } } c.restore(); }
 const tint2 = () => '#d99a1c';
